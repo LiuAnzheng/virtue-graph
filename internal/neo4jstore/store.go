@@ -68,16 +68,13 @@ func (s *Store) CreateTheme(ctx context.Context, id int64, r xlsxread.ThemeRow) 
 }
 
 func (s *Store) LinkBroader(ctx context.Context, childID, parentID int64) error {
-	summary, err := s.exec(ctx, `
+	_, err := s.exec(ctx, `
 		MATCH (c:Theme {id: $child})
 		MATCH (p:Theme {id: $parent})
 		CREATE (c)-[:BROADER]->(p)`,
 		map[string]any{"child": childID, "parent": parentID})
 	if err != nil {
 		return fmt.Errorf("连边 %d→%d 失败: %w", childID, parentID, err)
-	}
-	if summary.Counters().RelationshipsCreated() == 0 {
-		return fmt.Errorf("父节点 id=%d 不存在(子节点 id=%d)", parentID, childID)
 	}
 	return nil
 }

@@ -22,10 +22,17 @@ type MysqlConfig struct {
 	Database string `yaml:"database"`
 }
 
+type EmbeddingConfig struct {
+	BaseURL string `yaml:"base_url"`
+	APIKey  string `yaml:"api_key"`
+	Model   string `yaml:"model"`
+}
+
 type Config struct {
-	XLSX  string      `yaml:"xlsx"`
-	Neo4j Neo4jConfig `yaml:"neo4j"`
-	Mysql MysqlConfig `yaml:"mysql"`
+	XLSX      string          `yaml:"xlsx"`
+	Neo4j     Neo4jConfig     `yaml:"neo4j"`
+	Mysql     MysqlConfig     `yaml:"mysql"`
+	Embedding EmbeddingConfig `yaml:"embedding"`
 }
 
 func Load(path string) (Config, error) {

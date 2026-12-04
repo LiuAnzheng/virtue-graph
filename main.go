@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"github.com/LiuAnzheng/virtue-graph-build/internal/config"
+	"github.com/LiuAnzheng/virtue-graph-build/internal/embedding"
 	"github.com/LiuAnzheng/virtue-graph-build/internal/mysqlstore"
 	"github.com/LiuAnzheng/virtue-graph-build/internal/neo4jstore"
 	"github.com/LiuAnzheng/virtue-graph-build/internal/xlsxread"
@@ -79,6 +80,22 @@ func main() {
 	}
 	fmt.Printf("Neo4j 导入完成：写入主题 %d 条, 上位缺失 %d; 库内共 Theme %d 个、BROADER %d 条\n",
 		len(rows), warned, nodes, edges)
+
+	ec, err := embedding.New(cfg.Embedding)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	var texts []string
+	for _, r := range rows {
+		texts = append(texts, r.Name)
+		texts = append(texts, r.Aliases...)
+	}
+	vecs, err := ec.Embed(ctx, texts)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	fmt.Printf("Embedding 验证完成: 模型 %s, %d 条文本(主题名+别名) → %d 维向量\n",
+		ec.Model(), len(vecs), len(vecs[0]))
 }
 
 func parentOr(p, fallback string) string {

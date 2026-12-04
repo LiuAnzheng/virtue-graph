@@ -12,3 +12,8 @@ mysql:
   user: root
   password: "{Your MySQL password}"
   database: virtue-graph
+
+embedding:
+  base_url: "{OpenAI-compatible base URL}"
+  api_key: "{Your API key}"
+  model: "{embedding model name}"

@@ -5,6 +5,7 @@ go 1.27.1
 require (
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/neo4j/neo4j-go-driver/v5 v5.28.6
+	github.com/sashabaranov/go-openai v1.44.0
 	github.com/xuri/excelize/v2 v2.11.1
 	gopkg.in/yaml.v3 v3.0.1
 )
