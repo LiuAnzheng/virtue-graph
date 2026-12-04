@@ -8,9 +8,9 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 
-	"github.com/LiuAnzheng/virtue-graph-build/internal/config"
-	"github.com/LiuAnzheng/virtue-graph-build/internal/theme"
-	"github.com/LiuAnzheng/virtue-graph-build/internal/xlsxread"
+	"github.com/LiuAnzheng/virtue-graph/internal/config"
+	"github.com/LiuAnzheng/virtue-graph/internal/theme"
+	"github.com/LiuAnzheng/virtue-graph/internal/xlsxread"
 )
 
 const themeTable = "t_virtue_theme"

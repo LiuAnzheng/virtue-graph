@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/LiuAnzheng/virtue-graph-build/internal/config"
-	"github.com/LiuAnzheng/virtue-graph-build/internal/embedding"
-	"github.com/LiuAnzheng/virtue-graph-build/internal/mysqlstore"
-	"github.com/LiuAnzheng/virtue-graph-build/internal/neo4jstore"
-	"github.com/LiuAnzheng/virtue-graph-build/internal/qdrantstore"
-	"github.com/LiuAnzheng/virtue-graph-build/internal/xlsxread"
+	"github.com/LiuAnzheng/virtue-graph/internal/config"
+	"github.com/LiuAnzheng/virtue-graph/internal/embedding"
+	"github.com/LiuAnzheng/virtue-graph/internal/mysqlstore"
+	"github.com/LiuAnzheng/virtue-graph/internal/neo4jstore"
+	"github.com/LiuAnzheng/virtue-graph/internal/qdrantstore"
+	"github.com/LiuAnzheng/virtue-graph/internal/xlsxread"
 )
 
 const configPath = "config.yaml"

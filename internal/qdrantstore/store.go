@@ -6,8 +6,8 @@ import (
 
 	"github.com/qdrant/go-client/qdrant"
 
-	"github.com/LiuAnzheng/virtue-graph-build/internal/config"
-	"github.com/LiuAnzheng/virtue-graph-build/internal/theme"
+	"github.com/LiuAnzheng/virtue-graph/internal/config"
+	"github.com/LiuAnzheng/virtue-graph/internal/theme"
 )
 
 type Store struct {

@@ -7,7 +7,7 @@ import (
 
 	openai "github.com/sashabaranov/go-openai"
 
-	"github.com/LiuAnzheng/virtue-graph-build/internal/config"
+	"github.com/LiuAnzheng/virtue-graph/internal/config"
 )
 
 type Client struct {

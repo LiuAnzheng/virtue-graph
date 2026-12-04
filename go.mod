@@ -1,4 +1,4 @@
-module github.com/LiuAnzheng/virtue-graph-build
+module github.com/LiuAnzheng/virtue-graph
 
 go 1.27.1
 

@@ -8,8 +8,8 @@ import (
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
 	neo4jconfig "github.com/neo4j/neo4j-go-driver/v5/neo4j/config"
 
-	"github.com/LiuAnzheng/virtue-graph-build/internal/config"
-	"github.com/LiuAnzheng/virtue-graph-build/internal/theme"
+	"github.com/LiuAnzheng/virtue-graph/internal/config"
+	"github.com/LiuAnzheng/virtue-graph/internal/theme"
 )
 
 type Store struct {
