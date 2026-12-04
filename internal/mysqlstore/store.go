@@ -8,54 +8,57 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 
+	"github.com/LiuAnzheng/virtue-graph-build/internal/config"
+	"github.com/LiuAnzheng/virtue-graph-build/internal/theme"
 	"github.com/LiuAnzheng/virtue-graph-build/internal/xlsxread"
 )
 
 const themeTable = "t_virtue_theme"
 
 type Store struct {
-	db *sql.DB
+	client   *sql.DB
+	database string
 }
 
-func Connect(ctx context.Context, host string, port int, user, password, database string) (*Store, error) {
+func Connect(ctx context.Context, cfg config.MySQLConfig) (*Store, error) {
 	dsn := fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=false&loc=Local",
-		user, password, host, port, database)
+		cfg.User, cfg.Password, cfg.Host, cfg.Port, cfg.Database)
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("打开 MySQL 失败: %w", err)
 	}
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("连接 MySQL 失败（%s:%d/%s, 用户 %s): %w", host, port, database, user, err)
+		return nil, fmt.Errorf("连接 MySQL 失败（%s:%d/%s, 用户 %s): %w", cfg.Host, cfg.Port, cfg.Database, cfg.User, err)
 	}
-	return &Store{db: db}, nil
+	return &Store{client: db, database: cfg.Database}, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error { return s.client.Close() }
 
-func (s *Store) CheckSchema(ctx context.Context, database string) error {
+func (s *Store) CheckSchema(ctx context.Context) error {
 	var n int
-	if err := s.db.QueryRowContext(ctx,
+	if err := s.client.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?`,
-		database).Scan(&n); err != nil {
+		s.database).Scan(&n); err != nil {
 		return fmt.Errorf("查询数据库列表失败: %w", err)
 	}
 	if n == 0 {
-		return fmt.Errorf("MySQL 数据库 %q 不存在", database)
+		return fmt.Errorf("MySQL 数据库 %q 不存在", s.database)
 	}
-	if err := s.db.QueryRowContext(ctx,
+	if err := s.client.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
-		database, themeTable).Scan(&n); err != nil {
+		s.database, themeTable).Scan(&n); err != nil {
 		return fmt.Errorf("查询表列表失败: %w", err)
 	}
 	if n == 0 {
-		return fmt.Errorf("MySQL 表 %s.%s 不存在", database, themeTable)
+		return fmt.Errorf("MySQL 表 %s.%s 不存在", s.database, themeTable)
 	}
 	return nil
 }
 
-func (s *Store) ImportThemes(ctx context.Context, rows []xlsxread.ThemeRow) (map[string]int64, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+func (s *Store) ImportThemes(ctx context.Context, rows []xlsxread.ThemeRow) ([]theme.Theme, error) {
+	tx, err := s.client.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("开启事务失败: %w", err)
 	}
@@ -69,6 +72,7 @@ func (s *Store) ImportThemes(ctx context.Context, rows []xlsxread.ThemeRow) (map
 	}
 	defer insStmt.Close()
 
+	themes := make([]theme.Theme, 0, len(rows))
 	nameToID := make(map[string]int64, len(rows))
 	for _, r := range rows {
 		res, err := insStmt.ExecContext(ctx,
@@ -81,6 +85,13 @@ func (s *Store) ImportThemes(ctx context.Context, rows []xlsxread.ThemeRow) (map
 			return nil, fmt.Errorf("获取 %q 自增 id 失败: %w", r.Name, err)
 		}
 		nameToID[r.Name] = id
+		themes = append(themes, theme.Theme{
+			ID:          id,
+			Name:        r.Name,
+			Aliases:     r.Aliases,
+			SourceDoc:   r.SourceDoc,
+			SourceQuote: r.SourceQuote,
+		})
 	}
 
 	updStmt, err := tx.PrepareContext(ctx,
@@ -90,18 +101,18 @@ func (s *Store) ImportThemes(ctx context.Context, rows []xlsxread.ThemeRow) (map
 	}
 	defer updStmt.Close()
 
-	for _, r := range rows {
-		if r.Parent == "" {
+	for i := range themes {
+		if rows[i].ParentName == "" {
 			continue
 		}
-		pid, _ := nameToID[r.Parent]
-		if _, err := updStmt.ExecContext(ctx, pid, nameToID[r.Name]); err != nil {
-			return nil, fmt.Errorf("回填 %q 的 parent_id 失败: %w", r.Name, err)
+		themes[i].ParentID = nameToID[rows[i].ParentName]
+		if _, err := updStmt.ExecContext(ctx, themes[i].ParentID, themes[i].ID); err != nil {
+			return nil, fmt.Errorf("回填 %q 的 parent_id 失败: %w", themes[i].Name, err)
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("提交事务失败: %w", err)
 	}
-	return nameToID, nil
+	return themes, nil
 }

@@ -6,37 +6,38 @@ import (
 	"time"
 
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
-	"github.com/neo4j/neo4j-go-driver/v5/neo4j/config"
+	neo4jconfig "github.com/neo4j/neo4j-go-driver/v5/neo4j/config"
 
-	"github.com/LiuAnzheng/virtue-graph-build/internal/xlsxread"
+	"github.com/LiuAnzheng/virtue-graph-build/internal/config"
+	"github.com/LiuAnzheng/virtue-graph-build/internal/theme"
 )
 
 type Store struct {
-	driver neo4j.DriverWithContext
-	db     string
+	client   neo4j.DriverWithContext
+	database string
 }
 
-func Connect(ctx context.Context, uri, user, password, database string) (*Store, error) {
-	driver, err := neo4j.NewDriverWithContext(uri, neo4j.BasicAuth(user, password, ""),
-		func(c *config.Config) {
+func Connect(ctx context.Context, cfg config.Neo4jConfig) (*Store, error) {
+	client, err := neo4j.NewDriverWithContext(cfg.URI, neo4j.BasicAuth(cfg.User, cfg.Password, ""),
+		func(c *neo4jconfig.Config) {
 			c.ConnectionAcquisitionTimeout = 10 * time.Second
 		})
 	if err != nil {
 		return nil, fmt.Errorf("创建驱动失败: %w", err)
 	}
-	if err := driver.VerifyConnectivity(ctx); err != nil {
-		_ = driver.Close(ctx)
-		return nil, fmt.Errorf("连接 Neo4j 失败（%s,用户 %s): %w", uri, user, err)
+	if err := client.VerifyConnectivity(ctx); err != nil {
+		_ = client.Close(ctx)
+		return nil, fmt.Errorf("连接 Neo4j 失败（%s,用户 %s): %w", cfg.URI, cfg.User, err)
 	}
-	return &Store{driver: driver, db: database}, nil
+	return &Store{client: client, database: cfg.Database}, nil
 }
 
 func (s *Store) Close(ctx context.Context) error {
-	return s.driver.Close(ctx)
+	return s.client.Close(ctx)
 }
 
 func (s *Store) CheckDatabase(ctx context.Context) error {
-	session := s.driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: "system"})
+	session := s.client.NewSession(ctx, neo4j.SessionConfig{DatabaseName: "system"})
 	defer session.Close(ctx)
 	found := false
 	_, err := session.ExecuteRead(ctx, func(tx neo4j.ManagedTransaction) (any, error) {
@@ -49,7 +50,7 @@ func (s *Store) CheckDatabase(ctx context.Context) error {
 			return nil, err
 		}
 		for _, rec := range recs {
-			if v, ok := rec.Get("name"); ok && v.(string) == s.db {
+			if v, ok := rec.Get("name"); ok && v.(string) == s.database {
 				found = true
 				return nil, nil
 			}
@@ -60,7 +61,7 @@ func (s *Store) CheckDatabase(ctx context.Context) error {
 		return fmt.Errorf("查询 Neo4j 数据库列表失败: %w", err)
 	}
 	if !found {
-		return fmt.Errorf("Neo4j 数据库 %q 不存在", s.db)
+		return fmt.Errorf("Neo4j 数据库 %q 不存在", s.database)
 	}
 	return nil
 }
@@ -79,7 +80,7 @@ func (s *Store) EnsureConstraints(ctx context.Context) error {
 	return nil
 }
 
-func (s *Store) CreateTheme(ctx context.Context, id int64, r xlsxread.ThemeRow) error {
+func (s *Store) CreateTheme(ctx context.Context, t theme.Theme) error {
 	_, err := s.exec(ctx, `
 		CREATE (t:Theme {
 			id:      $id,
@@ -87,24 +88,24 @@ func (s *Store) CreateTheme(ctx context.Context, id int64, r xlsxread.ThemeRow) 
 			aliases: $aliases
 		})`,
 		map[string]any{
-			"id":      id,
-			"name":    r.Name,
-			"aliases": r.Aliases,
+			"id":      t.ID,
+			"name":    t.Name,
+			"aliases": t.Aliases,
 		})
 	if err != nil {
-		return fmt.Errorf("创建 %s(MySQL id=%d) 失败: %w", r.Name, id, err)
+		return fmt.Errorf("创建 %s(id=%d) 失败: %w", t.Name, t.ID, err)
 	}
 	return nil
 }
 
-func (s *Store) LinkBroader(ctx context.Context, childID, parentID int64) error {
+func (s *Store) LinkBroader(ctx context.Context, t theme.Theme) error {
 	_, err := s.exec(ctx, `
-		MATCH (c:Theme {id: $child})
-		MATCH (p:Theme {id: $parent})
+		MATCH (c:Theme {id: $id})
+		MATCH (p:Theme {id: $parent_id})
 		CREATE (c)-[:BROADER]->(p)`,
-		map[string]any{"child": childID, "parent": parentID})
+		map[string]any{"id": t.ID, "parent_id": t.ParentID})
 	if err != nil {
-		return fmt.Errorf("连边 %d→%d 失败: %w", childID, parentID, err)
+		return fmt.Errorf("连边 %d→%d 失败: %w", t.ID, t.ParentID, err)
 	}
 	return nil
 }
@@ -120,7 +121,7 @@ func (s *Store) Counts(ctx context.Context) (nodes, edges int64, err error) {
 }
 
 func (s *Store) exec(ctx context.Context, cypher string, params map[string]any) (neo4j.ResultSummary, error) {
-	session := s.driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: s.db})
+	session := s.client.NewSession(ctx, neo4j.SessionConfig{DatabaseName: s.database})
 	defer session.Close(ctx)
 	var summary neo4j.ResultSummary
 	_, err := session.ExecuteWrite(ctx, func(tx neo4j.ManagedTransaction) (any, error) {
@@ -143,7 +144,7 @@ func (s *Store) count(ctx context.Context, cypher string) (int64, error) {
 }
 
 func (s *Store) querySingle(ctx context.Context, cypher string, params map[string]any) (any, error) {
-	session := s.driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: s.db})
+	session := s.client.NewSession(ctx, neo4j.SessionConfig{DatabaseName: s.database})
 	defer session.Close(ctx)
 	res, err := session.ExecuteRead(ctx, func(tx neo4j.ManagedTransaction) (any, error) {
 		r, err := tx.Run(ctx, cypher, params)

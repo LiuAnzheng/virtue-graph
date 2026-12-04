@@ -8,10 +8,10 @@ import (
 )
 
 type ThemeRow struct {
-	ID          string   // 编号
-	Name        string   // 规范名
+	Seq         string   // 编号
+	Name        string   // 规范名称
 	Aliases     []string // 别名
-	Parent      string   // 上位主题名
+	ParentName  string   // 上位主题
 	SourceDoc   string   // 出处文件
 	SourceQuote string   // 出处原句
 }
@@ -64,10 +64,10 @@ func ReadThemeRows(path string) ([]ThemeRow, error) {
 		}
 
 		out = append(out, ThemeRow{
-			ID:          strings.TrimSpace(c[0]),
+			Seq:         strings.TrimSpace(c[0]),
 			Name:        name,
 			Aliases:     splitAliases(c[2]),
-			Parent:      parent,
+			ParentName:  parent,
 			SourceDoc:   strings.TrimSpace(c[4]),
 			SourceQuote: strings.TrimSpace(c[5]),
 		})
@@ -76,7 +76,7 @@ func ReadThemeRows(path string) ([]ThemeRow, error) {
 	if roots > 1 {
 		var rootNames []string
 		for _, r := range out {
-			if r.Parent == "" {
+			if r.ParentName == "" {
 				rootNames = append(rootNames, r.Name)
 			}
 		}
@@ -88,8 +88,8 @@ func ReadThemeRows(path string) ([]ThemeRow, error) {
 		nameSet[r.Name] = true
 	}
 	for _, r := range out {
-		if r.Parent != "" && !nameSet[r.Parent] {
-			return nil, fmt.Errorf("行 %q 的上位主题 %q 在表中不存在: 请检查是否为错别字", r.Name, r.Parent)
+		if r.ParentName != "" && !nameSet[r.ParentName] {
+			return nil, fmt.Errorf("行 %q 的上位主题 %q 在表中不存在: 请检查是否为错别字", r.Name, r.ParentName)
 		}
 	}
 	return out, nil

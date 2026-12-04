@@ -14,7 +14,7 @@ type Neo4jConfig struct {
 	Database string `yaml:"database"`
 }
 
-type MysqlConfig struct {
+type MySQLConfig struct {
 	Host     string `yaml:"host"`
 	Port     int    `yaml:"port"`
 	User     string `yaml:"user"`
@@ -37,7 +37,7 @@ type QdrantConfig struct {
 type Config struct {
 	XLSX      string          `yaml:"xlsx"`
 	Neo4j     Neo4jConfig     `yaml:"neo4j"`
-	Mysql     MysqlConfig     `yaml:"mysql"`
+	MySQL     MySQLConfig     `yaml:"mysql"`
 	Embedding EmbeddingConfig `yaml:"embedding"`
 	Qdrant    QdrantConfig    `yaml:"qdrant"`
 }
@@ -63,17 +63,17 @@ func Load(path string) (Config, error) {
 	if c.Neo4j.Database == "" {
 		c.Neo4j.Database = "neo4j"
 	}
-	if c.Mysql.Host == "" {
-		c.Mysql.Host = "127.0.0.1"
+	if c.MySQL.Host == "" {
+		c.MySQL.Host = "127.0.0.1"
 	}
-	if c.Mysql.Port == 0 {
-		c.Mysql.Port = 3306
+	if c.MySQL.Port == 0 {
+		c.MySQL.Port = 3306
 	}
-	if c.Mysql.User == "" {
-		c.Mysql.User = "root"
+	if c.MySQL.User == "" {
+		c.MySQL.User = "root"
 	}
-	if c.Mysql.Database == "" {
-		c.Mysql.Database = "virtue-graph"
+	if c.MySQL.Database == "" {
+		c.MySQL.Database = "virtue-graph"
 	}
 	if c.Qdrant.Host == "" {
 		c.Qdrant.Host = "127.0.0.1"
