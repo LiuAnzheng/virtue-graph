@@ -17,3 +17,8 @@ embedding:
   base_url: "{OpenAI-compatible base URL}"
   api_key: "{Your API key}"
   model: "{embedding model name}"
+
+qdrant:
+  host: 127.0.0.1
+  port: 6334
+  collection: virtue-graph

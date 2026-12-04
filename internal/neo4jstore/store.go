@@ -35,6 +35,36 @@ func (s *Store) Close(ctx context.Context) error {
 	return s.driver.Close(ctx)
 }
 
+func (s *Store) CheckDatabase(ctx context.Context) error {
+	session := s.driver.NewSession(ctx, neo4j.SessionConfig{DatabaseName: "system"})
+	defer session.Close(ctx)
+	found := false
+	_, err := session.ExecuteRead(ctx, func(tx neo4j.ManagedTransaction) (any, error) {
+		res, err := tx.Run(ctx, "SHOW DATABASES", nil)
+		if err != nil {
+			return nil, err
+		}
+		recs, err := res.Collect(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range recs {
+			if v, ok := rec.Get("name"); ok && v.(string) == s.db {
+				found = true
+				return nil, nil
+			}
+		}
+		return nil, nil
+	})
+	if err != nil {
+		return fmt.Errorf("查询 Neo4j 数据库列表失败: %w", err)
+	}
+	if !found {
+		return fmt.Errorf("Neo4j 数据库 %q 不存在", s.db)
+	}
+	return nil
+}
+
 func (s *Store) EnsureConstraints(ctx context.Context) error {
 	_, err := s.exec(ctx,
 		`CREATE CONSTRAINT theme_id IF NOT EXISTS FOR (t:Theme) REQUIRE t.id IS UNIQUE`, nil)

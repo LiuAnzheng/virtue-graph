@@ -11,6 +11,8 @@ import (
 	"github.com/LiuAnzheng/virtue-graph-build/internal/xlsxread"
 )
 
+const themeTable = "t_virtue_theme"
+
 type Store struct {
 	db *sql.DB
 }
@@ -30,6 +32,27 @@ func Connect(ctx context.Context, host string, port int, user, password, databas
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) CheckSchema(ctx context.Context, database string) error {
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?`,
+		database).Scan(&n); err != nil {
+		return fmt.Errorf("查询数据库列表失败: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("MySQL 数据库 %q 不存在", database)
+	}
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`,
+		database, themeTable).Scan(&n); err != nil {
+		return fmt.Errorf("查询表列表失败: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("MySQL 表 %s.%s 不存在", database, themeTable)
+	}
+	return nil
+}
 
 func (s *Store) ImportThemes(ctx context.Context, rows []xlsxread.ThemeRow) (map[string]int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)

@@ -3,6 +3,7 @@ package embedding
 import (
 	"context"
 	"fmt"
+	"sort"
 
 	openai "github.com/sashabaranov/go-openai"
 
@@ -43,6 +44,11 @@ func (c *Client) Embed(ctx context.Context, texts []string) ([][]float32, error)
 		if err != nil {
 			return nil, fmt.Errorf("调用 embedding 接口失败 (批次 %d-%d): %w", start, end, err)
 		}
+		if len(resp.Data) != end-start {
+			return nil, fmt.Errorf("embedding 返回条数不符 (批次 %d-%d): 期望 %d, 得到 %d", start, end, end-start, len(resp.Data))
+		}
+
+		sort.Slice(resp.Data, func(i, j int) bool { return resp.Data[i].Index < resp.Data[j].Index })
 		for _, d := range resp.Data {
 			out = append(out, d.Embedding)
 		}

@@ -9,6 +9,7 @@ import (
 	"github.com/LiuAnzheng/virtue-graph-build/internal/embedding"
 	"github.com/LiuAnzheng/virtue-graph-build/internal/mysqlstore"
 	"github.com/LiuAnzheng/virtue-graph-build/internal/neo4jstore"
+	"github.com/LiuAnzheng/virtue-graph-build/internal/qdrantstore"
 	"github.com/LiuAnzheng/virtue-graph-build/internal/xlsxread"
 )
 
@@ -40,6 +41,9 @@ func main() {
 		log.Fatalf("%v", err)
 	}
 	defer ms.Close()
+	if err := ms.CheckSchema(ctx, cfg.Mysql.Database); err != nil {
+		log.Fatalf("%v", err)
+	}
 
 	nameToID, err := ms.ImportThemes(ctx, rows)
 	if err != nil {
@@ -52,6 +56,9 @@ func main() {
 		log.Fatalf("%v", err)
 	}
 	defer store.Close(ctx)
+	if err := store.CheckDatabase(ctx); err != nil {
+		log.Fatalf("%v", err)
+	}
 
 	if err := store.EnsureConstraints(ctx); err != nil {
 		log.Fatalf("%v", err)
@@ -85,17 +92,59 @@ func main() {
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
+
+	type vecMeta struct {
+		themeID int64
+		isName  bool
+		seq     int
+	}
 	var texts []string
+	metas := make([]vecMeta, 0, len(rows)*5)
 	for _, r := range rows {
+		id := nameToID[r.Name]
 		texts = append(texts, r.Name)
-		texts = append(texts, r.Aliases...)
+		metas = append(metas, vecMeta{id, true, 0})
+		for ai, a := range r.Aliases {
+			texts = append(texts, a)
+			metas = append(metas, vecMeta{id, false, ai + 1})
+		}
 	}
 	vecs, err := ec.Embed(ctx, texts)
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
-	fmt.Printf("Embedding 验证完成: 模型 %s, %d 条文本(主题名+别名) → %d 维向量\n",
-		ec.Model(), len(vecs), len(vecs[0]))
+
+	qs, err := qdrantstore.Connect(ctx, cfg.Qdrant.Host, cfg.Qdrant.Port)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	defer qs.Close()
+
+	if err := qs.CheckCollection(ctx, cfg.Qdrant.Collection); err != nil {
+		log.Fatalf("%v", err)
+	}
+
+	pts := make([]qdrantstore.Point, len(vecs))
+	for i, v := range vecs {
+		m := metas[i]
+		pts[i] = qdrantstore.Point{
+			Num:     uint64(m.themeID*1000 + int64(m.seq)),
+			ThemeID: m.themeID,
+			Text:    texts[i],
+			IsName:  m.isName,
+			Vector:  v,
+		}
+	}
+	if err := qs.UpsertPoints(ctx, cfg.Qdrant.Collection, pts); err != nil {
+		log.Fatalf("%v", err)
+	}
+
+	count, err := qs.Count(ctx, cfg.Qdrant.Collection)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	fmt.Printf("Qdrant 导入完成: collection %s 共 %d 个向量点(期望 %d), 模型 %s, 维度 %d\n",
+		cfg.Qdrant.Collection, count, len(pts), ec.Model(), len(vecs[0]))
 }
 
 func parentOr(p, fallback string) string {

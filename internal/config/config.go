@@ -28,18 +28,25 @@ type EmbeddingConfig struct {
 	Model   string `yaml:"model"`
 }
 
+type QdrantConfig struct {
+	Host       string `yaml:"host"`
+	Port       int    `yaml:"port"`
+	Collection string `yaml:"collection"`
+}
+
 type Config struct {
 	XLSX      string          `yaml:"xlsx"`
 	Neo4j     Neo4jConfig     `yaml:"neo4j"`
 	Mysql     MysqlConfig     `yaml:"mysql"`
 	Embedding EmbeddingConfig `yaml:"embedding"`
+	Qdrant    QdrantConfig    `yaml:"qdrant"`
 }
 
 func Load(path string) (Config, error) {
 	var c Config
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return c, fmt.Errorf("读取配置 %s 失败: %w(可从 config_example.yaml 复制一份）", path, err)
+		return c, fmt.Errorf("读取配置 %s 失败: %w", path, err)
 	}
 	if err := yaml.Unmarshal(data, &c); err != nil {
 		return c, fmt.Errorf("解析配置 %s 失败: %w", path, err)
@@ -67,6 +74,15 @@ func Load(path string) (Config, error) {
 	}
 	if c.Mysql.Database == "" {
 		c.Mysql.Database = "virtue-graph"
+	}
+	if c.Qdrant.Host == "" {
+		c.Qdrant.Host = "127.0.0.1"
+	}
+	if c.Qdrant.Port == 0 {
+		c.Qdrant.Port = 6334
+	}
+	if c.Qdrant.Collection == "" {
+		c.Qdrant.Collection = "virtue-graph"
 	}
 	return c, nil
 }
