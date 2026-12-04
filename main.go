@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"github.com/LiuAnzheng/virtue-graph-build/internal/config"
+	"github.com/LiuAnzheng/virtue-graph-build/internal/mysqlstore"
 	"github.com/LiuAnzheng/virtue-graph-build/internal/neo4jstore"
 	"github.com/LiuAnzheng/virtue-graph-build/internal/xlsxread"
 )
@@ -33,6 +34,18 @@ func main() {
 	}
 	fmt.Printf("解析完成：%d 行，别名共 %d 个\n", len(rows), aliasTotal)
 
+	ms, err := mysqlstore.Connect(ctx, cfg.Mysql.Host, cfg.Mysql.Port, cfg.Mysql.User, cfg.Mysql.Password, cfg.Mysql.Database)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	defer ms.Close()
+
+	nameToID, err := ms.ImportThemes(ctx, rows)
+	if err != nil {
+		log.Fatalf("MySQL 导入失败: %v", err)
+	}
+	fmt.Printf("MySQL 导入完成: t_virtue_theme 写入 %d 行\n", len(rows))
+
 	store, err := neo4jstore.Connect(ctx, cfg.Neo4j.URI, cfg.Neo4j.User, cfg.Neo4j.Password, cfg.Neo4j.Database)
 	if err != nil {
 		log.Fatalf("%v", err)
@@ -44,7 +57,7 @@ func main() {
 	}
 
 	for _, r := range rows {
-		if err := store.CreateTheme(ctx, r); err != nil {
+		if err := store.CreateTheme(ctx, nameToID[r.Name], r); err != nil {
 			log.Fatalf("写入失败: %v", err)
 		}
 	}
@@ -54,7 +67,7 @@ func main() {
 		if r.Parent == "" {
 			continue
 		}
-		if err := store.LinkBroader(ctx, r.ID, r.Parent); err != nil {
+		if err := store.LinkBroader(ctx, nameToID[r.Name], nameToID[r.Parent]); err != nil {
 			warned++
 			fmt.Printf("警告: %v\n", err)
 		}
@@ -64,7 +77,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("统计失败: %v", err)
 	}
-	fmt.Printf("导入完成：写入主题 %d 条, 上位缺失 %d; 库内共 Theme %d 个、BROADER %d 条\n",
+	fmt.Printf("Neo4j 导入完成：写入主题 %d 条, 上位缺失 %d; 库内共 Theme %d 个、BROADER %d 条\n",
 		len(rows), warned, nodes, edges)
 }
 

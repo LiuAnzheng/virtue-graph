@@ -9,9 +9,9 @@ import (
 
 type ThemeRow struct {
 	ID          string   // 编号
-	Name        string   // 规范名称
+	Name        string   // 规范名
 	Aliases     []string // 别名
-	Parent      string   // 上位主题
+	Parent      string   // 上位主题名
 	SourceDoc   string   // 出处文件
 	SourceQuote string   // 出处原句
 }
@@ -31,7 +31,6 @@ func ReadThemeRows(path string) ([]ThemeRow, error) {
 		return nil, fmt.Errorf("工作表没有数据行")
 	}
 
-	// 表头校验，防止拿错文件
 	header := pad(rows[0], 6)
 	for i, want := range []string{"编号", "规范名称", "别名", "上位主题", "出处文件", "出处原句"} {
 		if strings.TrimSpace(header[i]) != want {
@@ -40,22 +39,58 @@ func ReadThemeRows(path string) ([]ThemeRow, error) {
 	}
 
 	var out []ThemeRow
-	for _, row := range rows[1:] {
+	roots := 0
+	for i, row := range rows[1:] {
 		c := pad(row, 6)
-		id := strings.TrimSpace(c[0])
-		name := strings.TrimSpace(c[1])
-		if id == "" || name == "" {
+
+		allEmpty := true
+		for _, v := range c {
+			if strings.TrimSpace(v) != "" {
+				allEmpty = false
+				break
+			}
+		}
+		if allEmpty {
 			continue
 		}
-		r := ThemeRow{
-			ID:          id,
+
+		name := strings.TrimSpace(c[1])
+		if name == "" {
+			return nil, fmt.Errorf("第 %d 行规范名称为空：每行必须有规范名", i+2)
+		}
+		parent := strings.TrimSpace(c[3])
+		if parent == "" {
+			roots++
+		}
+
+		out = append(out, ThemeRow{
+			ID:          strings.TrimSpace(c[0]),
 			Name:        name,
 			Aliases:     splitAliases(c[2]),
-			Parent:      strings.TrimSpace(c[3]),
+			Parent:      parent,
 			SourceDoc:   strings.TrimSpace(c[4]),
 			SourceQuote: strings.TrimSpace(c[5]),
+		})
+	}
+
+	if roots > 1 {
+		var rootNames []string
+		for _, r := range out {
+			if r.Parent == "" {
+				rootNames = append(rootNames, r.Name)
+			}
 		}
-		out = append(out, r)
+		return nil, fmt.Errorf("上位主题为空的有 %d 行(%s): 只能有一个根节点", roots, strings.Join(rootNames, "、"))
+	}
+
+	nameSet := make(map[string]bool, len(out))
+	for _, r := range out {
+		nameSet[r.Name] = true
+	}
+	for _, r := range out {
+		if r.Parent != "" && !nameSet[r.Parent] {
+			return nil, fmt.Errorf("行 %q 的上位主题 %q 在表中不存在: 请检查是否为错别字", r.Name, r.Parent)
+		}
 	}
 	return out, nil
 }

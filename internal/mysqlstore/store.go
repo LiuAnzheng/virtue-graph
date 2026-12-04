@@ -1,0 +1,84 @@
+package mysqlstore
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+
+	_ "github.com/go-sql-driver/mysql"
+
+	"github.com/LiuAnzheng/virtue-graph-build/internal/xlsxread"
+)
+
+type Store struct {
+	db *sql.DB
+}
+
+func Connect(ctx context.Context, host string, port int, user, password, database string) (*Store, error) {
+	dsn := fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=false&loc=Local",
+		user, password, host, port, database)
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("打开 MySQL 失败: %w", err)
+	}
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("连接 MySQL 失败（%s:%d/%s, 用户 %s): %w", host, port, database, user, err)
+	}
+	return &Store{db: db}, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) ImportThemes(ctx context.Context, rows []xlsxread.ThemeRow) (map[string]int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("开启事务失败: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	insStmt, err := tx.PrepareContext(ctx,
+		`INSERT INTO t_virtue_theme (name, aliases, parent_id, source_doc, source_quote)
+		 VALUES (?, ?, 0, ?, ?)`)
+	if err != nil {
+		return nil, fmt.Errorf("准备插入语句失败: %w", err)
+	}
+	defer insStmt.Close()
+
+	nameToID := make(map[string]int64, len(rows))
+	for _, r := range rows {
+		res, err := insStmt.ExecContext(ctx,
+			r.Name, strings.Join(r.Aliases, "/"), r.SourceDoc, r.SourceQuote)
+		if err != nil {
+			return nil, fmt.Errorf("插入 %q 失败: %w", r.Name, err)
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return nil, fmt.Errorf("获取 %q 自增 id 失败: %w", r.Name, err)
+		}
+		nameToID[r.Name] = id
+	}
+
+	updStmt, err := tx.PrepareContext(ctx,
+		`UPDATE t_virtue_theme SET parent_id = ? WHERE id = ?`)
+	if err != nil {
+		return nil, fmt.Errorf("准备更新语句失败: %w", err)
+	}
+	defer updStmt.Close()
+
+	for _, r := range rows {
+		if r.Parent == "" {
+			continue
+		}
+		pid, _ := nameToID[r.Parent]
+		if _, err := updStmt.ExecContext(ctx, pid, nameToID[r.Name]); err != nil {
+			return nil, fmt.Errorf("回填 %q 的 parent_id 失败: %w", r.Name, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("提交事务失败: %w", err)
+	}
+	return nameToID, nil
+}

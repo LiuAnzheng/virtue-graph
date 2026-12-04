@@ -14,9 +14,18 @@ type Neo4jConfig struct {
 	Database string `yaml:"database"`
 }
 
+type MysqlConfig struct {
+	Host     string `yaml:"host"`
+	Port     int    `yaml:"port"`
+	User     string `yaml:"user"`
+	Password string `yaml:"password"`
+	Database string `yaml:"database"`
+}
+
 type Config struct {
 	XLSX  string      `yaml:"xlsx"`
 	Neo4j Neo4jConfig `yaml:"neo4j"`
+	Mysql MysqlConfig `yaml:"mysql"`
 }
 
 func Load(path string) (Config, error) {
@@ -39,6 +48,18 @@ func Load(path string) (Config, error) {
 	}
 	if c.Neo4j.Database == "" {
 		c.Neo4j.Database = "neo4j"
+	}
+	if c.Mysql.Host == "" {
+		c.Mysql.Host = "127.0.0.1"
+	}
+	if c.Mysql.Port == 0 {
+		c.Mysql.Port = 3306
+	}
+	if c.Mysql.User == "" {
+		c.Mysql.User = "root"
+	}
+	if c.Mysql.Database == "" {
+		c.Mysql.Database = "virtue-graph"
 	}
 	return c, nil
 }

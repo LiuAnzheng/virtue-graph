@@ -42,46 +42,42 @@ func (s *Store) EnsureConstraints(ctx context.Context) error {
 		return fmt.Errorf("建约束失败: %w", err)
 	}
 	_, err = s.exec(ctx,
-		`CREATE INDEX theme_prefLabel IF NOT EXISTS FOR (t:Theme) ON (t.prefLabel)`, nil)
+		`CREATE INDEX theme_name IF NOT EXISTS FOR (t:Theme) ON (t.name)`, nil)
 	if err != nil {
 		return fmt.Errorf("建索引失败: %w", err)
 	}
 	return nil
 }
 
-func (s *Store) CreateTheme(ctx context.Context, r xlsxread.ThemeRow) error {
+func (s *Store) CreateTheme(ctx context.Context, id int64, r xlsxread.ThemeRow) error {
 	_, err := s.exec(ctx, `
 		CREATE (t:Theme {
-			id:          $id,
-			prefLabel:   $name,
-			altLabels:   $aliases,
-			sourceDoc:   $sourceDoc,
-			sourceQuote: $sourceQuote
+			id:      $id,
+			name:    $name,
+			aliases: $aliases
 		})`,
 		map[string]any{
-			"id":          r.ID,
-			"name":        r.Name,
-			"aliases":     r.Aliases,
-			"sourceDoc":   r.SourceDoc,
-			"sourceQuote": r.SourceQuote,
+			"id":      id,
+			"name":    r.Name,
+			"aliases": r.Aliases,
 		})
 	if err != nil {
-		return fmt.Errorf("创建 %s(%s) 失败: %w", r.Name, r.ID, err)
+		return fmt.Errorf("创建 %s(MySQL id=%d) 失败: %w", r.Name, id, err)
 	}
 	return nil
 }
 
-func (s *Store) LinkBroader(ctx context.Context, childID, parentLabel string) error {
+func (s *Store) LinkBroader(ctx context.Context, childID, parentID int64) error {
 	summary, err := s.exec(ctx, `
-		MATCH (c:Theme {id: $id})
-		MATCH (p:Theme {prefLabel: $parent})
+		MATCH (c:Theme {id: $child})
+		MATCH (p:Theme {id: $parent})
 		CREATE (c)-[:BROADER]->(p)`,
-		map[string]any{"id": childID, "parent": parentLabel})
+		map[string]any{"child": childID, "parent": parentID})
 	if err != nil {
-		return fmt.Errorf("连边 %s→%s 失败: %w", childID, parentLabel, err)
+		return fmt.Errorf("连边 %d→%d 失败: %w", childID, parentID, err)
 	}
 	if summary.Counters().RelationshipsCreated() == 0 {
-		return fmt.Errorf("上位主题 %q 不存在（子节点 %s)", parentLabel, childID)
+		return fmt.Errorf("父节点 id=%d 不存在(子节点 id=%d)", parentID, childID)
 	}
 	return nil
 }
