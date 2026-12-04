@@ -1,0 +1,32 @@
+# ===== Go 构建产物 =====
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# ===== Go 工具产物（性能分析、覆盖率）=====
+*.prof
+coverage.txt
+coverage.html
+
+# ===== 依赖（不入库 vendor，依赖以 go.mod / go.sum 为准）=====
+vendor/
+
+# ===== IDE / 编辑器 =====
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# ===== 操作系统 =====
+.DS_Store
+Thumbs.db
+
+# ===== 日志与本地密钥配置 =====
+*.log
+.env
+.env.*
+
+# 注：如果后续有生成的中间数据不想入库（如下载的语料副本、临时导出），
+# 在此追加对应目录或通配符即可。
