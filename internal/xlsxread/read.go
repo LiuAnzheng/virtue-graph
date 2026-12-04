@@ -1,0 +1,78 @@
+package xlsxread
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/xuri/excelize/v2"
+)
+
+type ThemeRow struct {
+	ID          string   // 编号
+	Name        string   // 规范名称
+	Aliases     []string // 别名
+	Parent      string   // 上位主题
+	SourceDoc   string   // 出处文件
+	SourceQuote string   // 出处原句
+}
+
+func ReadThemeRows(path string) ([]ThemeRow, error) {
+	f, err := excelize.OpenFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("打开 xlsx 失败: %w", err)
+	}
+	defer f.Close()
+
+	rows, err := f.GetRows(f.GetSheetName(0))
+	if err != nil {
+		return nil, fmt.Errorf("读取工作表失败: %w", err)
+	}
+	if len(rows) < 2 {
+		return nil, fmt.Errorf("工作表没有数据行")
+	}
+
+	// 表头校验，防止拿错文件
+	header := pad(rows[0], 6)
+	for i, want := range []string{"编号", "规范名称", "别名", "上位主题", "出处文件", "出处原句"} {
+		if strings.TrimSpace(header[i]) != want {
+			return nil, fmt.Errorf("第 %d 列表头为 %q, 期望 %q: 请确认这是主题词表", i+1, header[i], want)
+		}
+	}
+
+	var out []ThemeRow
+	for _, row := range rows[1:] {
+		c := pad(row, 6)
+		id := strings.TrimSpace(c[0])
+		name := strings.TrimSpace(c[1])
+		if id == "" || name == "" {
+			continue
+		}
+		r := ThemeRow{
+			ID:          id,
+			Name:        name,
+			Aliases:     splitAliases(c[2]),
+			Parent:      strings.TrimSpace(c[3]),
+			SourceDoc:   strings.TrimSpace(c[4]),
+			SourceQuote: strings.TrimSpace(c[5]),
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func splitAliases(s string) []string {
+	var out []string
+	for _, a := range strings.Split(s, "/") {
+		a = strings.TrimSpace(a)
+		if a != "" {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func pad(row []string, n int) []string {
+	out := make([]string, n)
+	copy(out, row)
+	return out
+}

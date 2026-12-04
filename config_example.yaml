@@ -1,0 +1,7 @@
+xlsx: docs/theme-corpus.xlsx
+
+neo4j:
+  uri: bolt://127.0.0.1:7687
+  user: neo4j
+  password: "{Your Neo4j password}"
+  database: neo4j
