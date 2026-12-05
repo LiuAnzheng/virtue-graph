@@ -21,7 +21,7 @@ type Store struct {
 }
 
 func Connect(ctx context.Context, cfg config.MySQLConfig) (*Store, error) {
-	dsn := fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=false&loc=Local",
+	dsn := fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=true&loc=Local",
 		cfg.User, cfg.Password, cfg.Host, cfg.Port, cfg.Database)
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
@@ -38,7 +38,8 @@ func (s *Store) Close() error { return s.client.Close() }
 
 func (s *Store) ListThemes(ctx context.Context) ([]theme.Theme, error) {
 	rows, err := s.client.QueryContext(ctx,
-		`SELECT id, name, aliases, parent_id, source_doc, source_quote FROM t_virtue_theme ORDER BY id`)
+		`SELECT id, name, aliases, parent_id, source_doc, source_quote, created_at, updated_at, is_deleted
+		 FROM t_virtue_theme WHERE is_deleted = 0 ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("查询 %s 失败: %w", themeTable, err)
 	}
@@ -48,7 +49,8 @@ func (s *Store) ListThemes(ctx context.Context) ([]theme.Theme, error) {
 	for rows.Next() {
 		var t theme.Theme
 		var aliases string
-		if err := rows.Scan(&t.ID, &t.Name, &aliases, &t.ParentID, &t.SourceDoc, &t.SourceQuote); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &aliases, &t.ParentID, &t.SourceDoc, &t.SourceQuote,
+			&t.CreatedAt, &t.UpdatedAt, &t.IsDeleted); err != nil {
 			return nil, fmt.Errorf("读取 %s 行失败: %w", themeTable, err)
 		}
 		for _, a := range strings.Split(aliases, "/") {
