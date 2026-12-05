@@ -28,6 +28,12 @@ type EmbeddingConfig struct {
 	Model   string `yaml:"model"`
 }
 
+type LLMConfig struct {
+	BaseURL string `yaml:"base_url"`
+	APIKey  string `yaml:"api_key"`
+	Model   string `yaml:"model"`
+}
+
 type QdrantConfig struct {
 	Host       string `yaml:"host"`
 	Port       int    `yaml:"port"`
@@ -43,6 +49,7 @@ type Config struct {
 	Neo4j     Neo4jConfig     `yaml:"neo4j"`
 	MySQL     MySQLConfig     `yaml:"mysql"`
 	Embedding EmbeddingConfig `yaml:"embedding"`
+	LLM       LLMConfig       `yaml:"llm"`
 	Qdrant    QdrantConfig    `yaml:"qdrant"`
 	Server    ServerConfig    `yaml:"server"`
 }
