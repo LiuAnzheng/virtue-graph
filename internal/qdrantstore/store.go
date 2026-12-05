@@ -86,3 +86,26 @@ func (s *Store) Count(ctx context.Context) (uint64, error) {
 		Exact:          qdrant.PtrOf(true),
 	})
 }
+
+func (s *Store) SearchNearest(ctx context.Context, vector []float32, limit int) ([]Point, error) {
+	pts, err := s.client.Query(ctx, &qdrant.QueryPoints{
+		CollectionName: s.collection,
+		Query:          qdrant.NewQueryDense(vector),
+		Limit:          qdrant.PtrOf(uint64(limit)),
+		WithPayload:    qdrant.NewWithPayload(true),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("查询 Qdrant 失败: %w", err)
+	}
+	out := make([]Point, 0, len(pts))
+	for _, sp := range pts {
+		payload := sp.GetPayload()
+		out = append(out, Point{
+			PointID: sp.GetId().GetNum(),
+			ID:      payload["id"].GetIntegerValue(),
+			Text:    payload["text"].GetStringValue(),
+			IsName:  payload["is_name"].GetBoolValue(),
+		})
+	}
+	return out, nil
+}

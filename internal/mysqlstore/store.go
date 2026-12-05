@@ -36,6 +36,31 @@ func Connect(ctx context.Context, cfg config.MySQLConfig) (*Store, error) {
 
 func (s *Store) Close() error { return s.client.Close() }
 
+func (s *Store) ListThemes(ctx context.Context) ([]theme.Theme, error) {
+	rows, err := s.client.QueryContext(ctx,
+		`SELECT id, name, aliases, parent_id, source_doc, source_quote FROM t_virtue_theme ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("查询 %s 失败: %w", themeTable, err)
+	}
+	defer rows.Close()
+
+	themes := make([]theme.Theme, 0, 32)
+	for rows.Next() {
+		var t theme.Theme
+		var aliases string
+		if err := rows.Scan(&t.ID, &t.Name, &aliases, &t.ParentID, &t.SourceDoc, &t.SourceQuote); err != nil {
+			return nil, fmt.Errorf("读取 %s 行失败: %w", themeTable, err)
+		}
+		for _, a := range strings.Split(aliases, "/") {
+			if a = strings.TrimSpace(a); a != "" {
+				t.Aliases = append(t.Aliases, a)
+			}
+		}
+		themes = append(themes, t)
+	}
+	return themes, rows.Err()
+}
+
 func (s *Store) CheckSchema(ctx context.Context) error {
 	var n int
 	if err := s.client.QueryRowContext(ctx,
