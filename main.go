@@ -4,18 +4,67 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
+	"os"
+	"path/filepath"
 
 	"github.com/LiuAnzheng/virtue-graph/internal/config"
 	"github.com/LiuAnzheng/virtue-graph/internal/embedding"
 	"github.com/LiuAnzheng/virtue-graph/internal/mysqlstore"
 	"github.com/LiuAnzheng/virtue-graph/internal/neo4jstore"
 	"github.com/LiuAnzheng/virtue-graph/internal/qdrantstore"
+	"github.com/LiuAnzheng/virtue-graph/internal/serve/api"
+	"github.com/LiuAnzheng/virtue-graph/internal/serve/backend"
 	"github.com/LiuAnzheng/virtue-graph/internal/xlsxread"
 )
 
 const configPath = "config.yaml"
 
 func main() {
+	if len(os.Args) != 2 {
+		usage()
+	}
+	switch os.Args[1] {
+	case "first-build":
+		firstBuild()
+	case "serve":
+		serve()
+	default:
+		usage()
+	}
+}
+
+func usage() {
+	fmt.Fprintf(os.Stderr, `用法: %s <子命令>
+
+子命令:
+  first-build   初始化图谱骨架：读取主题词表 xlsx,写入 MySQL、Neo4j、Qdrant。
+                只应在首次构建时执行一次，重复执行会写入重复数据
+  serve         启动后端服务与 Recall API
+
+配置从当前目录的 config.yaml 读取(模板见 config_example.yaml), 请在仓库根目录下运行
+`, filepath.Base(os.Args[0]))
+	os.Exit(2)
+}
+
+// 启动后端服务与Recall API
+func serve() {
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+
+	mux := http.NewServeMux()
+	backend.Register(mux)
+	api.Register(mux)
+
+	addr := fmt.Sprintf(":%d", cfg.Server.Port)
+	log.Printf("监听 %s", addr)
+	log.Fatal(http.ListenAndServe(addr, mux))
+}
+
+// firstBuild 仅仅初始化图谱骨架时需要执行
+func firstBuild() {
 	log.SetFlags(0)
 
 	ctx := context.Background()

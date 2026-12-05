@@ -34,12 +34,17 @@ type QdrantConfig struct {
 	Collection string `yaml:"collection"`
 }
 
+type ServerConfig struct {
+	Port int `yaml:"port"`
+}
+
 type Config struct {
 	XLSX      string          `yaml:"xlsx"`
 	Neo4j     Neo4jConfig     `yaml:"neo4j"`
 	MySQL     MySQLConfig     `yaml:"mysql"`
 	Embedding EmbeddingConfig `yaml:"embedding"`
 	Qdrant    QdrantConfig    `yaml:"qdrant"`
+	Server    ServerConfig    `yaml:"server"`
 }
 
 func Load(path string) (Config, error) {
@@ -83,6 +88,9 @@ func Load(path string) (Config, error) {
 	}
 	if c.Qdrant.Collection == "" {
 		c.Qdrant.Collection = "virtue-graph"
+	}
+	if c.Server.Port == 0 {
+		c.Server.Port = 8080
 	}
 	return c, nil
 }

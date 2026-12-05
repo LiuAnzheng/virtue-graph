@@ -22,3 +22,6 @@ qdrant:
   host: 127.0.0.1
   port: 6334
   collection: virtue-graph
+
+server:
+  port: 8080
