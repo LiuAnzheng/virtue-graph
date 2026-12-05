@@ -7,14 +7,17 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/LiuAnzheng/virtue-graph/internal/config"
 	"github.com/LiuAnzheng/virtue-graph/internal/embedding"
+	"github.com/LiuAnzheng/virtue-graph/internal/llm"
 	"github.com/LiuAnzheng/virtue-graph/internal/mysqlstore"
 	"github.com/LiuAnzheng/virtue-graph/internal/neo4jstore"
 	"github.com/LiuAnzheng/virtue-graph/internal/qdrantstore"
 	"github.com/LiuAnzheng/virtue-graph/internal/serve/api"
 	"github.com/LiuAnzheng/virtue-graph/internal/serve/backend"
+	"github.com/LiuAnzheng/virtue-graph/internal/serve/backend/proposalpipeline"
 	"github.com/LiuAnzheng/virtue-graph/internal/xlsxread"
 )
 
@@ -49,17 +52,50 @@ func usage() {
 
 // 启动后端服务与Recall API
 func serve() {
+	ctx := context.Background()
+
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
 
+	mysqlStore, err := mysqlstore.Connect(ctx, cfg.MySQL)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	defer mysqlStore.Close()
+	if n, err := mysqlStore.FailRunningProposals(ctx); err != nil {
+		log.Fatalf("%v", err)
+	} else if n > 0 {
+		log.Printf("已把 %d 条残留 RUNNING 提案置为 FAILED", n)
+	}
+
+	qdrantStore, err := qdrantstore.Connect(ctx, cfg.Qdrant)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	defer qdrantStore.Close()
+	if err := qdrantStore.CheckCollection(ctx); err != nil {
+		log.Fatalf("%v", err)
+	}
+
+	embedClient, err := embedding.New(cfg.Embedding)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	llmClient, err := llm.New(cfg.LLM)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	pipeline := proposalpipeline.New(llmClient, embedClient, mysqlStore, qdrantStore)
+
 	mux := http.NewServeMux()
-	backend.Register(mux)
+	backend.Register(mux, mysqlStore, pipeline)
 	api.Register(mux)
 
 	addr := fmt.Sprintf(":%d", cfg.Server.Port)
-	log.Printf("监听 %s", addr)
+	endpoints := append(backend.Endpoints(), api.Endpoints()...)
+	log.Printf("监听 %s\n可用端点:\n  %s", addr, strings.Join(endpoints, "\n  "))
 	log.Fatal(http.ListenAndServe(addr, mux))
 }
 

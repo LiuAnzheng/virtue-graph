@@ -11,6 +11,7 @@ import (
 	"github.com/LiuAnzheng/virtue-graph/internal/embedding"
 	"github.com/LiuAnzheng/virtue-graph/internal/llm"
 	"github.com/LiuAnzheng/virtue-graph/internal/mysqlstore"
+	"github.com/LiuAnzheng/virtue-graph/internal/proposal"
 	"github.com/LiuAnzheng/virtue-graph/internal/qdrantstore"
 	"github.com/LiuAnzheng/virtue-graph/internal/theme"
 )
@@ -161,6 +162,45 @@ func (p *Pipeline) Propose(ctx context.Context, content string) (*CaseProposal, 
 	}
 
 	return &CaseProposal{Content: content, Themes: proposals}, nil
+}
+
+func (p *Pipeline) Extract(ctx context.Context, caseID int64) error {
+	cp, err := p.mysql.GetCaseProposal(ctx, caseID)
+	if err != nil {
+		return err
+	}
+	if cp == nil {
+		return fmt.Errorf("案例提案 %d 不存在", caseID)
+	}
+	result, err := p.Propose(ctx, cp.Content)
+	if err != nil {
+		if ferr := p.mysql.FailExtraction(ctx, caseID); ferr != nil {
+			return fmt.Errorf("%v (标记 FAILED 也失败: %v)", err, ferr)
+		}
+		return err
+	}
+	themes := make([]proposal.ThemeProposal, 0, len(result.Themes))
+	for _, tp := range result.Themes {
+		themes = append(themes, proposal.ThemeProposal{
+			CaseProposalID:   caseID,
+			MentionName:      tp.MentionName,
+			Quote:            tp.Quote,
+			Kind:             string(tp.Kind),
+			ThemeID:          tp.ThemeID,
+			ParentID:         tp.ParentID,
+			Reason:           tp.Reason,
+			RecallCandidates: candidateIDs(tp.Candidates),
+		})
+	}
+	return p.mysql.FinishExtraction(ctx, caseID, themes)
+}
+
+func candidateIDs(themes []theme.Theme) []int64 {
+	ids := make([]int64, 0, len(themes))
+	for _, t := range themes {
+		ids = append(ids, t.ID)
+	}
+	return ids
 }
 
 // locate 让 LLM 在该提案自己的候选里判断归属

@@ -5,6 +5,12 @@ import (
 	"net/http"
 )
 
+func Endpoints() []string {
+	return []string{
+		"     /api/…                   Recall API(未实现, 501)",
+	}
+}
+
 func Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/", notImplemented)
 }
