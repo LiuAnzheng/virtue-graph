@@ -3,32 +3,39 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
+	"math"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/LiuAnzheng/virtue-graph/internal/mysqlstore"
+	"github.com/LiuAnzheng/virtue-graph/internal/neo4jstore"
 	"github.com/LiuAnzheng/virtue-graph/internal/proposal"
 	"github.com/LiuAnzheng/virtue-graph/internal/serve/backend/proposalpipeline"
+	"github.com/LiuAnzheng/virtue-graph/internal/theme"
 )
 
 func Endpoints() []string {
 	return []string{
 		"POST /backend/proposals       提交案例, 异步生成提案",
+		"GET  /backend/proposals       提案列表, 可按 extract_status、decision 筛选, limit/offset 分页",
 		"GET  /backend/proposals/{id}  提案详情(轮询流水线进度)",
 		"GET  /backend/graph-lock      图谱修改锁查询",
-		"GET  /backend/graph           获取全量图谱(未实现, 501)",
-		"     /backend/…               其余路径(未实现, 501)",
+		"GET  /backend/graph           获取全量图谱",
 	}
 }
 
-func Register(mux *http.ServeMux, store *mysqlstore.Store, pipeline *proposalpipeline.Pipeline) {
+func Register(mux *http.ServeMux, store *mysqlstore.Store, graph *neo4jstore.Store, pipeline *proposalpipeline.Pipeline) {
 	mux.HandleFunc("POST /backend/proposals", postProposal(store, pipeline))
+	mux.HandleFunc("GET /backend/proposals", listProposals(store))
 	mux.HandleFunc("GET /backend/proposals/{id}", getProposal(store))
 	mux.HandleFunc("GET /backend/graph-lock", graphLock(store))
-	mux.HandleFunc("/backend/", notImplemented)
+	mux.HandleFunc("GET /backend/graph", getGraph(graph))
 }
 
 func postProposal(store *mysqlstore.Store, pipeline *proposalpipeline.Pipeline) http.HandlerFunc {
@@ -99,6 +106,77 @@ func getProposal(store *mysqlstore.Store) http.HandlerFunc {
 	}
 }
 
+func listProposals(store *mysqlstore.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		f, err := parseListFilter(r.URL.Query())
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		items, total, err := store.ListCaseProposals(r.Context(), f)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		ids := make([]int64, 0, len(items))
+		for i := range items {
+			ids = append(ids, items[i].ID)
+		}
+		themes, err := store.ListThemeProposalsByCases(r.Context(), ids)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		views := make([]caseProposalView, 0, len(items))
+		for i := range items {
+			views = append(views, newCaseProposalView(&items[i], themes[items[i].ID]))
+		}
+		writeJSON(w, map[string]any{"total": total, "items": views})
+	}
+}
+
+const (
+	defaultListLimit = 20
+	maxListLimit     = 100
+)
+
+var (
+	listExtractStatuses = []string{"RUNNING", "DONE", "FAILED"}
+	listDecisions       = []string{"PENDING", "APPROVED", "REJECTED"}
+)
+
+func parseListFilter(q url.Values) (mysqlstore.CaseProposalFilter, error) {
+	f := mysqlstore.CaseProposalFilter{Limit: defaultListLimit}
+	f.ExtractStatus = q.Get("extract_status")
+	if f.ExtractStatus != "" && !slices.Contains(listExtractStatuses, f.ExtractStatus) {
+		return f, fmt.Errorf("extract_status 非法")
+	}
+	f.Decision = q.Get("decision")
+	if f.Decision != "" && !slices.Contains(listDecisions, f.Decision) {
+		return f, fmt.Errorf("decision 非法")
+	}
+	var err error
+	if f.Limit, err = queryInt(q, "limit", defaultListLimit, 1, maxListLimit); err != nil {
+		return f, err
+	}
+	if f.Offset, err = queryInt(q, "offset", 0, 0, math.MaxInt32); err != nil {
+		return f, err
+	}
+	return f, nil
+}
+
+func queryInt(q url.Values, key string, def, min, max int) (int, error) {
+	s := q.Get(key)
+	if s == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < min || n > max {
+		return 0, fmt.Errorf("%s 非法", key)
+	}
+	return n, nil
+}
+
 func graphLock(store *mysqlstore.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		running, pending, err := store.GraphLock(r.Context())
@@ -112,6 +190,48 @@ func graphLock(store *mysqlstore.Store) http.HandlerFunc {
 			"pending": pending,
 		})
 	}
+}
+
+func getGraph(graph *neo4jstore.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		g, err := graph.FullGraph(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, newGraphView(g))
+	}
+}
+
+type graphView struct {
+	Nodes []graphNodeView `json:"nodes"`
+	Edges []graphEdgeView `json:"edges"`
+}
+
+type graphNodeView struct {
+	ID      int64    `json:"id"`
+	Name    string   `json:"name"`
+	Aliases []string `json:"aliases"`
+}
+
+type graphEdgeView struct {
+	Source   int64  `json:"source"` // 子主题 id
+	Target   int64  `json:"target"` // 上位主题 id
+	Relation string `json:"relation"`
+}
+
+func newGraphView(g theme.Graph) graphView {
+	v := graphView{
+		Nodes: make([]graphNodeView, 0, len(g.Nodes)),
+		Edges: make([]graphEdgeView, 0, len(g.Edges)),
+	}
+	for _, n := range g.Nodes {
+		v.Nodes = append(v.Nodes, graphNodeView{ID: n.ID, Name: n.Name, Aliases: n.Aliases})
+	}
+	for _, e := range g.Edges {
+		v.Edges = append(v.Edges, graphEdgeView{Source: e.SourceID, Target: e.TargetID, Relation: "BROADER"})
+	}
+	return v
 }
 
 type caseProposalView struct {
@@ -168,12 +288,6 @@ func newCaseProposalView(p *proposal.CaseProposal, themes []proposal.ThemePropos
 		})
 	}
 	return v
-}
-
-func notImplemented(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusNotImplemented)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": "not implemented", "path": r.URL.Path})
 }
 
 func writeError(w http.ResponseWriter, code int, msg string) {

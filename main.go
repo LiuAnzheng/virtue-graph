@@ -79,6 +79,12 @@ func serve() {
 		log.Fatalf("%v", err)
 	}
 
+	neo4jStore, err := neo4jstore.Connect(ctx, cfg.Neo4j)
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+	defer neo4jStore.Close(ctx)
+
 	embedClient, err := embedding.New(cfg.Embedding)
 	if err != nil {
 		log.Fatalf("%v", err)
@@ -90,7 +96,7 @@ func serve() {
 	pipeline := proposalpipeline.New(llmClient, embedClient, mysqlStore, qdrantStore)
 
 	mux := http.NewServeMux()
-	backend.Register(mux, mysqlStore, pipeline)
+	backend.Register(mux, mysqlStore, neo4jStore, pipeline)
 	api.Register(mux)
 
 	addr := fmt.Sprintf(":%d", cfg.Server.Port)

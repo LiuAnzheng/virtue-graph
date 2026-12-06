@@ -27,7 +27,7 @@ type ThemeProposal struct {
 	ParentID         int64     // parent_id，NEW=建议上位主题id，0=待定
 	Reason           string    // reason，精确命中或LLM给出的判定理由
 	RecallCandidates []int64   // recall_candidates，向量召回的候选主题id
-	Decision         string    // decision，PENDING/APPROVED/EDITED/REJECTED
+	Decision         string    // decision，PENDING/APPROVED/REJECTED
 	CreatedAt        time.Time // created_at
 	UpdatedAt        time.Time // updated_at
 	IsDeleted        int64     // is_deleted，0=未删除，非0=删除时的unix时间戳

@@ -120,6 +120,44 @@ func (s *Store) Counts(ctx context.Context) (nodes, edges int64, err error) {
 	return nodes, edges, nil
 }
 
+func (s *Store) FullGraph(ctx context.Context) (theme.Graph, error) {
+	recs, err := s.query(ctx, `
+		MATCH (t:Theme)
+		OPTIONAL MATCH (t)-[:BROADER]->(p:Theme)
+		RETURN t.id AS id, t.name AS name, t.aliases AS aliases, p.id AS parent
+		ORDER BY id, parent`, nil)
+	if err != nil {
+		return theme.Graph{}, fmt.Errorf("查询全量图谱失败: %w", err)
+	}
+	return graphFromRecords(recs)
+}
+
+func graphFromRecords(recs []*neo4j.Record) (theme.Graph, error) {
+	g := theme.Graph{
+		Nodes: make([]theme.Node, 0, len(recs)),
+		Edges: make([]theme.Edge, 0, len(recs)),
+	}
+	seen := make(map[int64]bool, len(recs))
+	for _, rec := range recs {
+		id, ok := intField(rec, "id")
+		if !ok {
+			return theme.Graph{}, fmt.Errorf("主题节点的 id 不是整数")
+		}
+		if !seen[id] {
+			seen[id] = true
+			g.Nodes = append(g.Nodes, theme.Node{
+				ID:      id,
+				Name:    stringField(rec, "name"),
+				Aliases: stringList(rec, "aliases"),
+			})
+		}
+		if parent, ok := intField(rec, "parent"); ok {
+			g.Edges = append(g.Edges, theme.Edge{SourceID: id, TargetID: parent})
+		}
+	}
+	return g, nil
+}
+
 func (s *Store) exec(ctx context.Context, cypher string, params map[string]any) (neo4j.ResultSummary, error) {
 	session := s.client.NewSession(ctx, neo4j.SessionConfig{DatabaseName: s.database})
 	defer session.Close(ctx)
@@ -161,4 +199,44 @@ func (s *Store) querySingle(ctx context.Context, cypher string, params map[strin
 		return nil, err
 	}
 	return res, nil
+}
+
+func (s *Store) query(ctx context.Context, cypher string, params map[string]any) ([]*neo4j.Record, error) {
+	session := s.client.NewSession(ctx, neo4j.SessionConfig{DatabaseName: s.database})
+	defer session.Close(ctx)
+	res, err := session.ExecuteRead(ctx, func(tx neo4j.ManagedTransaction) (any, error) {
+		r, err := tx.Run(ctx, cypher, params)
+		if err != nil {
+			return nil, err
+		}
+		return r.Collect(ctx)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res.([]*neo4j.Record), nil
+}
+
+func intField(rec *neo4j.Record, key string) (int64, bool) {
+	v, ok := rec.Get(key)
+	n, isInt := v.(int64)
+	return n, ok && isInt
+}
+
+func stringField(rec *neo4j.Record, key string) string {
+	v, _ := rec.Get(key)
+	s, _ := v.(string)
+	return s
+}
+
+func stringList(rec *neo4j.Record, key string) []string {
+	v, _ := rec.Get(key)
+	list, _ := v.([]any)
+	out := make([]string, 0, len(list))
+	for _, e := range list {
+		if s, ok := e.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }
