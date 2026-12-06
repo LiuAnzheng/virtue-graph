@@ -22,7 +22,7 @@ import (
 
 func Endpoints() []string {
 	return []string{
-		"POST /backend/proposals       提交案例, 异步生成提案",
+		"POST /backend/proposals       提交案例, 异步生成提案(图谱锁定时返回 409)",
 		"GET  /backend/proposals       提案列表, 可按 extract_status、decision 筛选, limit/offset 分页",
 		"GET  /backend/proposals/{id}  提案详情(轮询流水线进度)",
 		"GET  /backend/graph-lock      图谱修改锁查询",
@@ -30,15 +30,15 @@ func Endpoints() []string {
 	}
 }
 
-func Register(mux *http.ServeMux, store *mysqlstore.Store, graph *neo4jstore.Store, pipeline *proposalpipeline.Pipeline) {
-	mux.HandleFunc("POST /backend/proposals", postProposal(store, pipeline))
+func Register(mux *http.ServeMux, store *mysqlstore.Store, graph *neo4jstore.Store, pipeline *proposalpipeline.Pipeline, lock *GraphLock) {
+	mux.HandleFunc("POST /backend/proposals", postProposal(store, pipeline, lock))
 	mux.HandleFunc("GET /backend/proposals", listProposals(store))
 	mux.HandleFunc("GET /backend/proposals/{id}", getProposal(store))
-	mux.HandleFunc("GET /backend/graph-lock", graphLock(store))
+	mux.HandleFunc("GET /backend/graph-lock", graphLock(store, lock))
 	mux.HandleFunc("GET /backend/graph", getGraph(graph))
 }
 
-func postProposal(store *mysqlstore.Store, pipeline *proposalpipeline.Pipeline) http.HandlerFunc {
+func postProposal(store *mysqlstore.Store, pipeline *proposalpipeline.Pipeline, lock *GraphLock) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Content    string `json:"content"`
@@ -58,6 +58,12 @@ func postProposal(store *mysqlstore.Store, pipeline *proposalpipeline.Pipeline) 
 			writeError(w, http.StatusBadRequest, "source_doc 和 source_url 至少填一个")
 			return
 		}
+
+		deadline, locked := lock.TryLock()
+		if !locked {
+			writeError(w, http.StatusConflict, "图谱已锁定: 有抽取中或待审批的提案")
+			return
+		}
 		p := proposal.CaseProposal{
 			Content:       req.Content,
 			SourceDoc:     req.SourceDoc,
@@ -67,6 +73,7 @@ func postProposal(store *mysqlstore.Store, pipeline *proposalpipeline.Pipeline) 
 			Decision:      "PENDING",
 		}
 		if err := store.CreateCaseProposal(r.Context(), &p); err != nil {
+			lock.Unlock(deadline)
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -75,6 +82,8 @@ func postProposal(store *mysqlstore.Store, pipeline *proposalpipeline.Pipeline) 
 			defer cancel()
 			if err := pipeline.Extract(ctx, p.ID); err != nil {
 				log.Printf("提案 %d 流水线失败: %v", p.ID, err)
+
+				releaseGraphLockIfIdle(context.Background(), store, lock, deadline)
 			}
 		}()
 		writeJSON(w, newCaseProposalView(&p, nil))
@@ -177,7 +186,18 @@ func queryInt(q url.Values, key string, def, min, max int) (int, error) {
 	return n, nil
 }
 
-func graphLock(store *mysqlstore.Store) http.HandlerFunc {
+func releaseGraphLockIfIdle(ctx context.Context, store *mysqlstore.Store, lock *GraphLock, deadline int64) {
+	running, pending, err := store.GraphLock(ctx)
+	if err != nil {
+		log.Printf("查询图谱锁失败, 未解锁: %v", err)
+		return
+	}
+	if running == 0 && pending == 0 {
+		lock.Unlock(deadline)
+	}
+}
+
+func graphLock(store *mysqlstore.Store, lock *GraphLock) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		running, pending, err := store.GraphLock(r.Context())
 		if err != nil {
@@ -185,7 +205,7 @@ func graphLock(store *mysqlstore.Store) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, map[string]any{
-			"locked":  running > 0 || pending > 0,
+			"locked":  lock.Locked(),
 			"running": running,
 			"pending": pending,
 		})
@@ -256,6 +276,7 @@ type themeProposalView struct {
 	ParentID         int64   `json:"parent_id"`
 	Reason           string  `json:"reason"`
 	RecallCandidates []int64 `json:"recall_candidates"`
+	Decision         string  `json:"decision"`
 }
 
 func newCaseProposalView(p *proposal.CaseProposal, themes []proposal.ThemeProposal) caseProposalView {
@@ -285,6 +306,7 @@ func newCaseProposalView(p *proposal.CaseProposal, themes []proposal.ThemePropos
 			ParentID:         t.ParentID,
 			Reason:           t.Reason,
 			RecallCandidates: rc,
+			Decision:         t.Decision,
 		})
 	}
 	return v

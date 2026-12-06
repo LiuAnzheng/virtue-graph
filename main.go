@@ -69,6 +69,11 @@ func serve() {
 	} else if n > 0 {
 		log.Printf("已把 %d 条残留 RUNNING 提案置为 FAILED", n)
 	}
+	if n, err := mysqlStore.RejectPendingProposals(ctx); err != nil {
+		log.Fatalf("%v", err)
+	} else if n > 0 {
+		log.Printf("已把 %d 条待审批提案置为 REJECTED", n)
+	}
 
 	qdrantStore, err := qdrantstore.Connect(ctx, cfg.Qdrant)
 	if err != nil {
@@ -96,7 +101,7 @@ func serve() {
 	pipeline := proposalpipeline.New(llmClient, embedClient, mysqlStore, qdrantStore)
 
 	mux := http.NewServeMux()
-	backend.Register(mux, mysqlStore, neo4jStore, pipeline)
+	backend.Register(mux, mysqlStore, neo4jStore, pipeline, backend.NewGraphLock())
 	api.Register(mux)
 
 	addr := fmt.Sprintf(":%d", cfg.Server.Port)

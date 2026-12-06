@@ -86,6 +86,37 @@ func (s *Store) FailRunningProposals(ctx context.Context) (int64, error) {
 	return res.RowsAffected()
 }
 
+func (s *Store) RejectPendingProposals(ctx context.Context) (int64, error) {
+	tx, err := s.client.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("开启事务失败: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE t_virtue_theme_proposal SET decision = 'REJECTED'
+		WHERE decision = 'PENDING' AND is_deleted = 0
+		  AND case_proposal_id IN (
+			SELECT id FROM t_virtue_case_proposal
+			WHERE decision = 'PENDING' AND extract_status = 'DONE' AND is_deleted = 0)`); err != nil {
+		return 0, fmt.Errorf("驳回待审批的主题提案失败: %w", err)
+	}
+	res, err := tx.ExecContext(ctx, `
+		UPDATE t_virtue_case_proposal SET decision = 'REJECTED', reviewed_at = NOW()
+		WHERE decision = 'PENDING' AND extract_status = 'DONE' AND is_deleted = 0`)
+	if err != nil {
+		return 0, fmt.Errorf("驳回待审批的案例提案失败: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("统计驳回条数失败: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("提交事务失败: %w", err)
+	}
+	return n, nil
+}
+
 func (s *Store) GetCaseProposal(ctx context.Context, id int64) (*proposal.CaseProposal, error) {
 	return scanCaseProposal(s.client.QueryRowContext(ctx,
 		`SELECT `+caseProposalColumns+` FROM t_virtue_case_proposal WHERE id = ? AND is_deleted = 0`, id))
