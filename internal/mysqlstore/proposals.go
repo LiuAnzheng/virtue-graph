@@ -59,9 +59,15 @@ func (s *Store) FinishExtraction(ctx context.Context, caseID int64, themes []pro
 		}
 	}
 
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE t_virtue_case_proposal SET extract_status = 'DONE' WHERE id = ? AND extract_status = 'RUNNING'`, caseID); err != nil {
+	res, err := tx.ExecContext(ctx,
+		`UPDATE t_virtue_case_proposal SET extract_status = 'DONE' WHERE id = ? AND extract_status = 'RUNNING'`, caseID)
+	if err != nil {
 		return fmt.Errorf("更新流水线状态失败: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("读取流水线状态更新条数失败: %w", err)
+	} else if n == 0 {
+		return fmt.Errorf("案例提案 %d 已不在抽取中（可能被重启清理置为 FAILED），丢弃 %d 条主题提案", caseID, len(themes))
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("提交事务失败: %w", err)
