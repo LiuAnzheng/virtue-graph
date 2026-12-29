@@ -1,41 +1,31 @@
 package backend
 
 import (
-	"sync/atomic"
+	"context"
+	"log"
 	"time"
+
+	"github.com/LiuAnzheng/virtue-graph/internal/mysqlstore"
 )
 
-const graphLockTTL = time.Hour
+const extractionTimeout = 10 * time.Minute
 
-type GraphLock struct {
-	deadline atomic.Int64
-}
-
-func NewGraphLock() *GraphLock {
-	return &GraphLock{}
-}
-
-func (l *GraphLock) TryLock() (deadline int64, ok bool) {
+func RecoverExtractions(ctx context.Context, store *mysqlstore.Store) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
 	for {
-		old := l.deadline.Load()
-		if l.alive(old) {
-			return 0, false
+		cleanup, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		n, err := store.FailExpiredExtractions(cleanup, extractionTimeout+time.Minute)
+		cancel()
+		if err != nil {
+			log.Printf("清理超时抽取任务失败: %v", err)
+		} else if n > 0 {
+			log.Printf("已将 %d 条超时抽取任务标为 FAILED", n)
 		}
-		deadline = time.Now().Add(graphLockTTL).UnixNano()
-		if l.deadline.CompareAndSwap(old, deadline) {
-			return deadline, true
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
 		}
 	}
-}
-
-func (l *GraphLock) Locked() bool {
-	return l.alive(l.deadline.Load())
-}
-
-func (l *GraphLock) Unlock(deadline int64) {
-	l.deadline.CompareAndSwap(deadline, 0)
-}
-
-func (l *GraphLock) alive(deadline int64) bool {
-	return time.Now().UnixNano() < deadline
 }

@@ -3,7 +3,9 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net/http"
@@ -16,29 +18,36 @@ import (
 	"github.com/LiuAnzheng/virtue-graph/internal/mysqlstore"
 	"github.com/LiuAnzheng/virtue-graph/internal/neo4jstore"
 	"github.com/LiuAnzheng/virtue-graph/internal/proposal"
-	"github.com/LiuAnzheng/virtue-graph/internal/serve/backend/proposalpipeline"
 	"github.com/LiuAnzheng/virtue-graph/internal/theme"
 )
+
+type extractor interface {
+	Extract(context.Context, int64) error
+}
 
 func Endpoints() []string {
 	return []string{
 		"POST /backend/proposals       提交案例, 异步生成提案(图谱锁定时返回 409)",
 		"GET  /backend/proposals       提案列表, 可按 extract_status、decision 筛选, limit/offset 分页",
 		"GET  /backend/proposals/{id}  提案详情(轮询流水线进度)",
+		"POST /backend/proposals/{id}/approve  整案通过（不含图谱同步）",
+		"POST /backend/proposals/{id}/reject   整案驳回",
 		"GET  /backend/graph-lock      图谱修改锁查询",
 		"GET  /backend/graph           获取全量图谱",
 	}
 }
 
-func Register(mux *http.ServeMux, store *mysqlstore.Store, graph *neo4jstore.Store, pipeline *proposalpipeline.Pipeline, lock *GraphLock) {
-	mux.HandleFunc("POST /backend/proposals", postProposal(store, pipeline, lock))
+func Register(mux *http.ServeMux, store *mysqlstore.Store, graph *neo4jstore.Store, pipeline extractor) {
+	mux.HandleFunc("POST /backend/proposals", postProposal(store, pipeline))
 	mux.HandleFunc("GET /backend/proposals", listProposals(store))
 	mux.HandleFunc("GET /backend/proposals/{id}", getProposal(store))
-	mux.HandleFunc("GET /backend/graph-lock", graphLock(store, lock))
+	mux.HandleFunc("POST /backend/proposals/{id}/approve", reviewProposal(store, "APPROVED"))
+	mux.HandleFunc("POST /backend/proposals/{id}/reject", reviewProposal(store, "REJECTED"))
+	mux.HandleFunc("GET /backend/graph-lock", graphLock(store))
 	mux.HandleFunc("GET /backend/graph", getGraph(graph))
 }
 
-func postProposal(store *mysqlstore.Store, pipeline *proposalpipeline.Pipeline, lock *GraphLock) http.HandlerFunc {
+func postProposal(store *mysqlstore.Store, pipeline extractor) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Content    string `json:"content"`
@@ -46,47 +55,85 @@ func postProposal(store *mysqlstore.Store, pipeline *proposalpipeline.Pipeline, 
 			SourcePage string `json:"source_page"`
 			SourceURL  string `json:"source_url"`
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, "请求体不是合法 JSON: "+err.Error())
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		if err != nil || json.Unmarshal(body, &req) != nil {
+			writeError(w, http.StatusBadRequest, "请提交不超过 1 MiB 的合法 JSON")
 			return
 		}
 		if strings.TrimSpace(req.Content) == "" {
 			writeError(w, http.StatusBadRequest, "content 为空")
 			return
 		}
-		if strings.TrimSpace(req.SourceDoc) == "" && strings.TrimSpace(req.SourceURL) == "" {
-			writeError(w, http.StatusBadRequest, "source_doc 和 source_url 至少填一个")
-			return
-		}
-
-		deadline, locked := lock.TryLock()
-		if !locked {
-			writeError(w, http.StatusConflict, "图谱已锁定: 有抽取中或待审批的提案")
-			return
-		}
 		p := proposal.CaseProposal{
 			Content:       req.Content,
-			SourceDoc:     req.SourceDoc,
-			SourcePage:    req.SourcePage,
-			SourceURL:     req.SourceURL,
+			SourceDoc:     strings.TrimSpace(req.SourceDoc),
+			SourcePage:    strings.TrimSpace(req.SourcePage),
+			SourceURL:     strings.TrimSpace(req.SourceURL),
 			ExtractStatus: "RUNNING",
 			Decision:      "PENDING",
 		}
-		if err := store.CreateCaseProposal(r.Context(), &p); err != nil {
-			lock.Unlock(deadline)
-			writeError(w, http.StatusInternalServerError, err.Error())
+		if err := store.CreateCaseProposal(r.Context(), &p, r.URL.Query().Get("confirm_source") == "true"); err != nil {
+			writeProposalError(w, err)
 			return
 		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			defer cancel()
-			if err := pipeline.Extract(ctx, p.ID); err != nil {
-				log.Printf("提案 %d 流水线失败: %v", p.ID, err)
-
-				releaseGraphLockIfIdle(context.Background(), store, lock, deadline)
-			}
-		}()
+		go extractProposal(store, pipeline, p.ID)
 		writeJSON(w, newCaseProposalView(&p, nil))
+	}
+}
+
+func extractProposal(store *mysqlstore.Store, pipeline extractor, id int64) {
+	ctx, cancel := context.WithTimeout(context.Background(), extractionTimeout)
+	defer cancel()
+	var err error
+	defer func() {
+		if e := recover(); e != nil {
+			err = fmt.Errorf("抽取发生异常: %v", e)
+		}
+		if err == nil {
+			return
+		}
+		log.Printf("提案 %d 流水线失败: %v", id, err)
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if err := store.FailExtraction(cleanup, id); err != nil {
+			log.Printf("提案 %d 标记 FAILED 失败: %v", id, err)
+		}
+	}()
+	err = pipeline.Extract(ctx, id)
+}
+
+func reviewProposal(store *mysqlstore.Store, decision string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			writeError(w, http.StatusBadRequest, "id 非法")
+			return
+		}
+		if err := store.ReviewCaseProposal(r.Context(), id, decision); err != nil {
+			writeProposalError(w, err)
+			return
+		}
+		writeJSON(w, map[string]any{"id": id, "decision": decision})
+	}
+}
+
+func writeProposalError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, proposal.ErrInvalidSource):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, mysqlstore.ErrProposalNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, mysqlstore.ErrNotPending):
+		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, mysqlstore.ErrGraphLocked):
+		writeConflict(w, "GRAPH_LOCKED", err)
+	case errors.Is(err, mysqlstore.ErrDuplicateContent):
+		writeConflict(w, "DUPLICATE_CONTENT", err)
+	case errors.Is(err, mysqlstore.ErrDuplicateSource):
+		writeConflict(w, "DUPLICATE_SOURCE", err)
+	default:
+		log.Printf("提案写入失败: %v", err)
+		writeError(w, http.StatusInternalServerError, "提案写入失败")
 	}
 }
 
@@ -186,18 +233,7 @@ func queryInt(q url.Values, key string, def, min, max int) (int, error) {
 	return n, nil
 }
 
-func releaseGraphLockIfIdle(ctx context.Context, store *mysqlstore.Store, lock *GraphLock, deadline int64) {
-	running, pending, err := store.GraphLock(ctx)
-	if err != nil {
-		log.Printf("查询图谱锁失败, 未解锁: %v", err)
-		return
-	}
-	if running == 0 && pending == 0 {
-		lock.Unlock(deadline)
-	}
-}
-
-func graphLock(store *mysqlstore.Store, lock *GraphLock) http.HandlerFunc {
+func graphLock(store *mysqlstore.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		running, pending, err := store.GraphLock(r.Context())
 		if err != nil {
@@ -205,7 +241,7 @@ func graphLock(store *mysqlstore.Store, lock *GraphLock) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, map[string]any{
-			"locked":  lock.Locked(),
+			"locked":  running > 0 || pending > 0,
 			"running": running,
 			"pending": pending,
 		})
@@ -310,6 +346,12 @@ func newCaseProposalView(p *proposal.CaseProposal, themes []proposal.ThemePropos
 		})
 	}
 	return v
+}
+
+func writeConflict(w http.ResponseWriter, code string, err error) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusConflict)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error(), "code": code})
 }
 
 func writeError(w http.ResponseWriter, code int, msg string) {

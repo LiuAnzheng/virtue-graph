@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/LiuAnzheng/virtue-graph/internal/embedding"
 	"github.com/LiuAnzheng/virtue-graph/internal/llm"
@@ -93,12 +92,12 @@ func (p *Pipeline) Propose(ctx context.Context, content string) (*CaseProposal, 
 	}
 
 	// quote 必须是原文子串, 不合法的直接丢弃; 名称或别名唯一命中的mention直接采用, 不进归属判断
-	compactContent := compactSpaces(content)
+	compactContent := proposal.CompactSpaces(content)
 	proposals := make([]ThemeProposal, 0, len(mentions))
 	var pending []int // 待归属判断的提案下标
 	for _, m := range mentions {
 		// quote非法, 直接丢弃
-		if quote := compactSpaces(m.Quote); quote == "" || !strings.Contains(compactContent, quote) {
+		if quote := proposal.CompactSpaces(m.Quote); quote == "" || !strings.Contains(compactContent, quote) {
 			continue
 		}
 		prop := ThemeProposal{
@@ -174,9 +173,6 @@ func (p *Pipeline) Extract(ctx context.Context, caseID int64) error {
 	}
 	result, err := p.Propose(ctx, cp.Content)
 	if err != nil {
-		if ferr := p.mysql.FailExtraction(ctx, caseID); ferr != nil {
-			return fmt.Errorf("%v (标记 FAILED 也失败: %v)", err, ferr)
-		}
 		return err
 	}
 	themes := make([]proposal.ThemeProposal, 0, len(result.Themes))
@@ -270,14 +266,4 @@ func inCandidates(candidates []theme.Theme, id int64) bool {
 		}
 	}
 	return false
-}
-
-// compactSpaces去掉字符串里的全部空白字符, 用于quote的原文匹配
-func compactSpaces(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
-			return -1
-		}
-		return r
-	}, s)
 }
